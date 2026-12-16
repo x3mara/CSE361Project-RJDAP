@@ -1,18 +1,22 @@
-import threading
-import socket
+import multiprocessing as mp
 from header import Header, MsgType
 from server import Server
-from worker import worker
+from worker import Worker
+from config import SERVER_ADDR, N_WORKERS
 
-SERVER_ADDR = ("127.0.0.1", 9000)
+def run_worker(i):
+    worker = Worker(i)
+    worker.run()
 
 def main():
     server = Server(SERVER_ADDR)
-
-    for i in range(1,11):
-        t = threading.Thread(target=worker, args=(i,), daemon=True)
-        t.start()
-
+    
+    workers = [mp.Process(target=run_worker, args=(i,), daemon=True)
+            for i in range(1, N_WORKERS+1)]
+    
+    for w in workers:
+        w.start()
+    
     server.run()
 
 if __name__ == "__main__":

@@ -1,33 +1,69 @@
 import socket, time
 import random
-from header import MsgType, Header
+import threading
+import struct
+from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
 import hashlib
+from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL
 
-SERVER_ADDR = ("127.0.0.1", 9000)
+class Worker():
 
-def run_task(target, start, end):
-    for n in range(start, end):
-        if hashlib.sha256(n.to_bytes(4, "big")).digest() == target:
-            return True, n
-    return False, 0
+    def __init__(self, worker_id):
+        
+        self.id = worker_id
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.reasm = Reassembler()
+        
+        self.sock.bind(("127.0.0.1", 9100 + worker_id))
+        self.sock.settimeout(1)
+        # worker join
+        self.sock.sendto(Header(MsgType.WORKER_JOIN, worker_id=worker_id).pack(),SERVER_ADDR)
+        
+        self.stop = threading.Event()
+        threading.Thread(target=self._hb_loop, daemon=True).start()
 
-def worker(worker_id: int):
+    def _hb_loop(self):
+        while not self.stop.is_set():
+            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id).pack(), SERVER_ADDR)
+            self.stop.wait(HB_INTERVAL)
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("127.0.0.1", 9100 + worker_id))
-    sock.settimeout(1)
+    def run_task(self, target, start, end):
+        for n in range(start, end):
+            if hashlib.shake_256(n.to_bytes(8, "big")).digest(DIGEST_SIZE) == target:
+                return True, n
+        return False, 0
 
-    # worker join
-    sock.sendto(Header(MsgType.WORKER_JOIN, worker_id=worker_id).pack(),SERVER_ADDR)
+    def run(self):
+        while True:
+            try: 
+                data, addr = self.sock.recvfrom(65535)
+            except socket.timeout:
+                data = None
+                continue
 
-    while True:
-        try: 
-            data, addr = sock.recvfrom(65535)
-        except socket.timeout: continue
+            try:
+                header, payload = Header.unpack(data)
+            except ValueError as e:
+                print(f"Unpacking Packet Error: {e}")
+                continue
+    
+            payload = self.reasm.add(header, payload)
+    
+            if payload is None:
+                print("Not all packets recieved.")
+                continue
 
-        header, payload = Header.unpack(data)
-        if header.msg_type == MsgType.TASK_DISPATCH:
-            sock.sendto(Header(MsgType.TASK_RESULT, worker_id=worker_id, task_id=header.task_id).pack(payload=(random.randint(60,127)).to_bytes()),SERVER_ADDR)
+            match header.msg_type:
+                case MsgType.TASK_DISPATCH:
+                    target, start, end = struct.unpack(TASK_FMT, payload)
+                    found, n = self.run_task(target,start,end)
+                    send_fragmented(self.sock,
+                                    SERVER_ADDR,
+                                    MsgType.TASK_RESULT,
+                                    struct.pack(RESULT_FMT, found, n),
+                                    worker_id=header.worker_id,
+                                    task_id=header.task_id,
+                                    attempt_num=header.attempt_num)
 
-        # heartbeat
-        sock.sendto(Header(MsgType.HEARTBEAT, worker_id=worker_id).pack(),SERVER_ADDR)
+            
+            
