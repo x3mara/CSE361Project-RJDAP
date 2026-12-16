@@ -4,7 +4,16 @@ import threading
 import struct
 from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
 import hashlib
-from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED
+from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
+
+
+from dataclasses import dataclass
+@dataclass
+class Result:
+    payload: bytes
+    attempt_num: int
+    last_sent: float
+    retries: int = 0
 
 class Worker():
 
@@ -14,9 +23,11 @@ class Worker():
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.reasm = Reassembler()
         self.rng = random.Random(SEED + worker_id)
+        self.pending: dict[int, Result] = dict()
+        self.cache = dict()
         
         self.sock.bind(("127.0.0.1", 9100 + worker_id))
-        self.sock.settimeout(1)
+        self.sock.settimeout(0.05)
         # worker join
         self.sock.sendto(Header(MsgType.WORKER_JOIN, worker_id=worker_id).pack(),SERVER_ADDR)
         
@@ -29,15 +40,38 @@ class Worker():
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
-        if self.rng.randint(0,3) == 0: # 25% chance of being lazy lol
-            return False, 0
+        # if self.rng.randint(0,3) == 0: # 25% chance of being lazy lol
+        #     return False, 0
         for n in range(start, end):
             if hashlib.shake_256(n.to_bytes(8, "big")).digest(DIGEST_SIZE) == target:
                 return True, n
         return False, 0
 
+    def retransmit_pending(self):
+        now = time.time()
+        for tid, result in list(self.pending.items()):
+            if now - result.last_sent > RETRANSMIT_AFTER:
+                self.pending.pop(tid)
+                self.pending[tid] = Result(result.payload, result.attempt_num, now, result.retries + 1)
+                self.send_result(tid, result.attempt_num, result.payload)
+
+    def get_result(self, task_id, payload):
+        if task_id not in self.cache:
+            target, start, end = struct.unpack(TASK_FMT, payload)
+            found, n = self.run_task(target, start, end)
+            self.cache[task_id] = struct.pack(RESULT_FMT, found, n)
+        return self.cache[task_id]
+
+    def send_result(self, task_id, attempt_num, result):
+        send_fragmented(self.sock, SERVER_ADDR, MsgType.TASK_RESULT, result,
+                    worker_id=self.id, task_id=task_id,
+                    attempt_num=attempt_num)
+
     def run(self):
         while True:
+
+            self.retransmit_pending()
+
             try: 
                 data, addr = self.sock.recvfrom(65535)
             except socket.timeout:
@@ -53,20 +87,13 @@ class Worker():
             payload = self.reasm.add(header, payload)
     
             if payload is None:
-                print("Not all packets recieved.")
                 continue
 
             match header.msg_type:
                 case MsgType.TASK_DISPATCH:
-                    target, start, end = struct.unpack(TASK_FMT, payload)
-                    found, n = self.run_task(target,start,end)
-                    send_fragmented(self.sock,
-                                    SERVER_ADDR,
-                                    MsgType.TASK_RESULT,
-                                    struct.pack(RESULT_FMT, found, n),
-                                    worker_id=header.worker_id,
-                                    task_id=header.task_id,
-                                    attempt_num=header.attempt_num)
+                    result_payload = self.get_result(header.task_id, payload)
+                    self.pending[header.task_id] = Result(result_payload, header.attempt_num, time.time())
+                    self.send_result(header.task_id, header.attempt_num, result_payload)
 
             
             

@@ -16,7 +16,7 @@ MAGIC = zlib.crc32(PROTOCOL_NAME.encode()) & 0xFFFF # protocol name hash
 VERSION = 1
 
 HEADER_FMT = "!HBBHBBBBH"
-# magic, version, msg_type, worker_id, attempt_num, frag_index, frag_count, payload_len
+# magic, version, msg_type, task_id, worker_id, attempt_num, frag_index, frag_count, payload_len
 
 TASK_FMT = f"!{DIGEST_SIZE}sII"
 RESULT_FMT = "!?I"

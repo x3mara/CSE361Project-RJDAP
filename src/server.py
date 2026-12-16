@@ -5,6 +5,13 @@ from collections import deque
 from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
 from config import DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE
 
+from dataclasses import dataclass
+@dataclass
+class InFlight:
+    worker_id: int
+    attempt_num: int
+    sent_at: float
+
 class Server:
     def __init__(self, addr):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -14,8 +21,10 @@ class Server:
         self.idle_workers = deque()
         self.last_seen = dict()
         self.reasm = Reassembler()
-        self.in_flight = dict()
+        self.in_flight: dict[int, InFlight] = dict()
         self.completed_tasks = set()
+        self.reassigned_task_count = 0
+        self.duplicate_result_count = 0
 
         self.generate_tasks()
 
@@ -40,22 +49,27 @@ class Server:
                 self.last_seen.pop(id)
                 self.idle_workers.remove(id) # O(n) coz n is like 10
                 self.workers.pop(id)
+                for tid, task in list(self.in_flight.items()):
+                    if task.worker_id == id:
+                        self.free_tasks.appendleft(tid)
+                        self.in_flight.pop(tid)
+                        self.reassigned_task_count += 1
             
 
     def send(self):
 
         if len(self.idle_workers) == 0:
-            print("all workers are busy")
+            # print("all workers are busy")
             return
         if len(self.free_tasks) == 0:
-            print("no currently free tasks")
+            # print("no currently free tasks")
             return
 
         wid = self.idle_workers.popleft()
         tid = self.free_tasks.popleft()
 
         self.attempts[tid] += 1
-        self.in_flight[tid] = (wid, self.attempts[tid], time.time())
+        self.in_flight[tid] = InFlight(wid, self.attempts[tid], time.time())
 
         send_fragmented(self.sock,
                         self.workers[wid],
@@ -94,8 +108,13 @@ class Server:
             case MsgType.HEARTBEAT:
                 if header.worker_id not in self.workers.keys():
                     print("worker not in server")
-                else:
-                    self.last_seen[header.worker_id] = time.time()
+
+                    # depends on what i should do with wonky heartbeats
+                    self.workers[header.worker_id] = addr
+                    self.idle_workers.append(header.worker_id)
+                    print(f"added: {header.worker_id}")
+                
+                self.last_seen[header.worker_id] = time.time()
             
             case MsgType.TASK_RESULT:
                 # print(f"Worker #{header.worker_id} answers task #{header.task_id} with {str(payload)}")
@@ -104,11 +123,7 @@ class Server:
                 if header.worker_id not in self.workers.keys():
                     print(f"Worker who did not join attempted to answer")
                     return
-
-                if header.task_id in self.completed_tasks:
-                    print(f"Task already completed")
-                    return 
-
+                
                 success = found and received_n == self.expected[header.task_id]
 
                 if success:
@@ -118,14 +133,16 @@ class Server:
                 else:
                     print(f"NON: Worker #{header.worker_id} didn't find the answer to task #{header.task_id} on attempt #{header.attempt_num}")
 
-                self.idle_workers.append(header.worker_id)
-                self.in_flight.pop(header.task_id)
+                if header.worker_id not in self.idle_workers:
+                    self.idle_workers.append(header.worker_id)
+                self.in_flight.pop(header.task_id, None)
 
                 if success:
-                    if header.task_id in self.completed_tasks:
+                    if header.task_id not in self.completed_tasks:
+                        self.completed_tasks.add(header.task_id)
+                    else:
                         print("Task Already Completed")
-                        return
-                    self.completed_tasks.add(header.task_id)
+                        self.duplicate_result_count += 1
 
                     self.sock.sendto(Header(MsgType.ACK_RESULT, 
                                         worker_id=header.worker_id,
