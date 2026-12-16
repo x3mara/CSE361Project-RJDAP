@@ -10,7 +10,13 @@ class MsgType(IntEnum):
     TASK_RESULT = 4
     ACK_RESULT = 5
 
-HEADER_FORMAT = "!BBBBBBH"
+PROTOCOL_NAME = "RJDAP"
+MAGIC = zlib.crc32(PROTOCOL_NAME.encode()) & 0xFFFF # protocol name hash
+VERSION = 1
+
+HEADER_FORMAT = "!HBBHBBBBH"
+# magic, version, msg_type, worker_id, attempt_num, frag_index, frag_count, payload_len
+
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)
 
 @dataclass
@@ -26,7 +32,7 @@ class Header:
 
     def pack(self, payload: bytes = b"") -> bytes:
         self.payload_len = len(payload)
-        body = struct.pack(HEADER_FORMAT, self.msg_type, self.task_id,
+        body = struct.pack(HEADER_FORMAT, MAGIC, VERSION, self.msg_type, self.task_id,
                            self.worker_id, self.attempt_num, 
                            self.frag_index, self.frag_count, self.payload_len)
         checksum = struct.pack("!I", zlib.crc32(body + payload))
@@ -39,8 +45,12 @@ class Header:
         
         body, (crc,) = data[:HEADER_SIZE], struct.unpack("!I", data[HEADER_SIZE:HEADER_SIZE+4])
         payload = data[HEADER_SIZE + 4:]
-        mt, ti, wi, an, fi, fc, pl = struct.unpack(HEADER_FORMAT, body)
-        
+        mg, vr, mt, ti, wi, an, fi, fc, pl = struct.unpack(HEADER_FORMAT, body)
+
+        if mg != MAGIC:
+            raise ValueError("bad magic")
+        if vr != VERSION:
+            raise ValueError("bad version")
         if len(payload) != pl:
             raise ValueError("bad payload length")
         if zlib.crc32(body + payload) != crc:

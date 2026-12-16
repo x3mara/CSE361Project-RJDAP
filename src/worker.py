@@ -1,8 +1,15 @@
 import socket, time
 import random
 from header import MsgType, Header
+import hashlib
 
 SERVER_ADDR = ("127.0.0.1", 9000)
+
+def run_task(target, start, end):
+    for n in range(start, end):
+        if hashlib.sha256(n.to_bytes(4, "big")).digest() == target:
+            return True, n
+    return False, 0
 
 def worker(worker_id: int):
 

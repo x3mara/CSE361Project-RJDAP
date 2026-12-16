@@ -9,8 +9,9 @@ SERVER_ADDR = ("127.0.0.1", 9000)
 def main():
     server = Server(SERVER_ADDR)
 
-    t1 = threading.Thread(target=worker, args=(1,), daemon=True)
-    t1.start()
+    for i in range(1,11):
+        t = threading.Thread(target=worker, args=(i,), daemon=True)
+        t.start()
 
     server.main()
 
