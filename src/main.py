@@ -13,7 +13,7 @@ def main():
         t = threading.Thread(target=worker, args=(i,), daemon=True)
         t.start()
 
-    server.main()
+    server.run()
 
 if __name__ == "__main__":
     main()
