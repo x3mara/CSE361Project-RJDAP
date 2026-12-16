@@ -4,7 +4,7 @@ import threading
 import struct
 from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
 import hashlib
-from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL
+from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED
 
 class Worker():
 
@@ -13,6 +13,7 @@ class Worker():
         self.id = worker_id
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.reasm = Reassembler()
+        self.rng = random.Random(SEED + worker_id)
         
         self.sock.bind(("127.0.0.1", 9100 + worker_id))
         self.sock.settimeout(1)
@@ -28,6 +29,8 @@ class Worker():
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
+        if self.rng.randint(0,3) == 0: # 25% chance of being lazy lol
+            return False, 0
         for n in range(start, end):
             if hashlib.shake_256(n.to_bytes(8, "big")).digest(DIGEST_SIZE) == target:
                 return True, n

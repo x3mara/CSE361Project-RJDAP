@@ -14,11 +14,14 @@ class Server:
         self.idle_workers = deque()
         self.last_seen = dict()
         self.reasm = Reassembler()
+        self.in_flight = dict()
+        self.completed_tasks = set()
 
         self.generate_tasks()
 
     def generate_tasks(self):
         rng = random.Random(SEED)
+        self.attempts = {}
         self.payloads = {} # task_id -> payload
         self.expected = {} # task_id -> correct n
         for tid in range(1, N_TASKS + 1):
@@ -26,6 +29,7 @@ class Server:
             end = start + CHUNK_SIZE
             n = rng.randrange(start, end)
             target = hashlib.shake_256(n.to_bytes(8, "big")).digest(DIGEST_SIZE) # funny hash function
+            self.attempts[tid] = 0
             self.payloads[tid] = struct.pack(TASK_FMT, target, start, end)
             self.expected[tid] = n
         self.free_tasks = deque(self.payloads) 
@@ -48,15 +52,18 @@ class Server:
             return
 
         wid = self.idle_workers.popleft()
-
         tid = self.free_tasks.popleft()
+
+        self.attempts[tid] += 1
+        self.in_flight[tid] = (wid, self.attempts[tid], time.time())
 
         send_fragmented(self.sock,
                         self.workers[wid],
                         MsgType.TASK_DISPATCH,
                         self.payloads[tid],
                         worker_id=wid,
-                        task_id=tid)
+                        task_id=tid,
+                        attempt_num=self.attempts[tid])
 
         print(f"J*bless workers: {self.idle_workers}")
 
@@ -98,20 +105,37 @@ class Server:
                     print(f"Worker who did not join attempted to answer")
                     return
 
-                if received_n == self.expected[header.task_id]:
-                    print(f"Worker #{header.worker_id} answered correctly to task #{header.task_id}")
+                if header.task_id in self.completed_tasks:
+                    print(f"Task already completed")
+                    return 
+
+                success = found and received_n == self.expected[header.task_id]
+
+                if success:
+                    print(f"COR: Worker #{header.worker_id} answered correctly to task #{header.task_id} on attempt #{header.attempt_num}")
+                elif found:
+                    print(f"WRO: Worker #{header.worker_id} answered wrong to task #{header.task_id} on attempt #{header.attempt_num}")
                 else:
-                    print(f"Worker #{header.worker_id} answered wrong to task #{header.task_id}")
+                    print(f"NON: Worker #{header.worker_id} didn't find the answer to task #{header.task_id} on attempt #{header.attempt_num}")
 
                 self.idle_workers.append(header.worker_id)
+                self.in_flight.pop(header.task_id)
 
-                self.sock.sendto(Header(MsgType.ACK_RESULT, 
-                                    worker_id=header.worker_id,
-                                    task_id=header.task_id).pack(),
-                                    self.workers[header.worker_id])
+                if success:
+                    if header.task_id in self.completed_tasks:
+                        print("Task Already Completed")
+                        return
+                    self.completed_tasks.add(header.task_id)
+
+                    self.sock.sendto(Header(MsgType.ACK_RESULT, 
+                                        worker_id=header.worker_id,
+                                        task_id=header.task_id).pack(),
+                                        self.workers[header.worker_id])
+                else:
+                    self.free_tasks.appendleft(header.task_id)
 
     def run(self):
-        while True:
+        while len(self.completed_tasks) != N_TASKS:
 
             self.check_dead_workers(time.time())
 
@@ -123,3 +147,5 @@ class Server:
                 continue
 
             self.receive(data, addr)
+
+        print(self.completed_tasks)
