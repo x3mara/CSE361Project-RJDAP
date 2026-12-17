@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import struct 
 import zlib
 from config import DIGEST_SIZE, MAX_PAYLOAD
+from log import log_pkt
 
 class MsgType(IntEnum):
     WORKER_JOIN = 1
@@ -65,7 +66,10 @@ class Header:
 def send_fragmented(sock, addr, msg_type, payload, **fields):
     chunks = [payload[i:i+MAX_PAYLOAD] for i in range(0, max(len(payload), 1), MAX_PAYLOAD)]
     for i, c in enumerate(chunks):
-        sock.sendto(Header(msg_type, frag_index=i, frag_count=len(chunks), **fields).pack(c), addr)
+        h = Header(msg_type, frag_index=i, frag_count=len(chunks), **fields)
+        pkt = h.pack(c)
+        log_pkt("TX", h, len(pkt), addr)
+        sock.sendto(pkt, addr)
 
 class Reassembler:
     def __init__(self):

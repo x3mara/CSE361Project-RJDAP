@@ -3,7 +3,8 @@ import time
 import hashlib, struct, random
 from collections import deque
 from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
-from config import DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE
+from config import DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
+from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
 @dataclass
@@ -23,8 +24,14 @@ class Server:
         self.reasm = Reassembler()
         self.in_flight: dict[int, InFlight] = dict()
         self.completed_tasks = set()
+
+        self.srtt = dict()
+        self.rttvar = dict()
+        self.rto = dict()
+
         self.reassigned_task_count = 0
         self.duplicate_result_count = 0
+        self.last_check = 0
 
         self.generate_tasks()
 
@@ -43,9 +50,38 @@ class Server:
             self.expected[tid] = n
         self.free_tasks = deque(self.payloads) 
 
+    def get_rto(self, wid: int):
+        return self.rto.get(wid, RTO_INIT)
+
+    def update_rto(self, wid: int, R: float):
+        if wid not in self.srtt:
+            self.srtt[wid] = R
+            self.rttvar[wid] = R / 2
+        else:
+            self.rttvar[wid] = 0.75 * self.rttvar[wid] + 0.25 * abs(self.srtt[wid] - R)
+            self.srtt[wid] = 0.875 * self.srtt[wid] + 0.125 * R
+        rto = self.srtt[wid] + max(CLOCK_G, 4 * self.rttvar[wid])
+        self.rto[wid] = min(max(rto, RTO_MIN), RTO_MAX)
+        log(f"RTO worker={wid} R={R:.4f} rttvar={self.rttvar[wid]:.4f} srtt={self.srtt[wid]:.4f} rto={self.rto[wid]:.4f}")
+
+    def backoff_rto(self, wid):
+        self.rto[wid] = min(2 * self.get_rto(wid), RTO_MAX)
+
+    def check_timeouts(self, now: float):
+        for tid, f in list(self.in_flight.items()):
+            if now - f.sent_at > self.get_rto(f.worker_id):
+                # print(f"oops {tid} worker {f.worker_id}")
+                log(f"TIMEOUT task={tid} worker={f.worker_id} att={f.attempt_num}")
+                log(f"REASSIGN task={tid}")
+                del self.in_flight[tid]
+                self.free_tasks.appendleft(tid)
+                self.reassigned_task_count += 1
+                self.backoff_rto(f.worker_id)
+
     def check_dead_workers(self, now: float):
         for id in list(self.last_seen): # copy since we delete from last_seen
             if now - self.last_seen[id] > DEAD_AFTER:
+                log(f"DEAD worker={id}")
                 self.last_seen.pop(id)
                 self.idle_workers.remove(id) # O(n) coz n is like 10
                 self.workers.pop(id)
@@ -56,21 +92,23 @@ class Server:
                         self.reassigned_task_count += 1
             
 
-    def send(self):
+    def dispatch(self):
 
         if len(self.idle_workers) == 0:
-            # print("all workers are busy")
+            # # print("all workers are busy")
             return
         if len(self.free_tasks) == 0:
-            # print("no currently free tasks")
+            # # print("no currently free tasks")
             return
 
         wid = self.idle_workers.popleft()
         tid = self.free_tasks.popleft()
 
         self.attempts[tid] += 1
-        self.in_flight[tid] = InFlight(wid, self.attempts[tid], time.time())
+        self.in_flight[tid] = InFlight(wid, self.attempts[tid], time.monotonic())
 
+        log(f"DISPATCH task={tid} worker={wid} att={self.attempts[tid]} rto={self.get_rto(wid):.3f}")
+        
         send_fragmented(self.sock,
                         self.workers[wid],
                         MsgType.TASK_DISPATCH,
@@ -79,70 +117,73 @@ class Server:
                         task_id=tid,
                         attempt_num=self.attempts[tid])
 
-        print(f"J*bless workers: {self.idle_workers}")
+        # print(f"J*bless workers: {self.idle_workers}")
 
     def receive(self, data, addr):
 
         try:
             header, payload = Header.unpack(data)
+            log_pkt("RX", header, len(data), addr)
         except ValueError as e:
-            print(f"Unpacking Packet Error: {e}")
+            # print(f"Unpacking Packet Error: {e}")
             return
 
         payload = self.reasm.add(header, payload)
 
         if payload is None:
-            print("Not all packets recieved.")
+            # print("Not all packets recieved.")
             return
 
         match header.msg_type:
             case MsgType.WORKER_JOIN:
                 if header.worker_id in self.workers.keys():
-                    print("worker already joined")
+                    # print("worker already joined")
+                    pass
                 else:
                     self.workers[header.worker_id] = addr
                     self.idle_workers.append(header.worker_id)
+                    log(f"JOIN worker={header.worker_id}")
 
-                    print(f"added: {header.worker_id}")
+                    # print(f"added: {header.worker_id}")
 
             case MsgType.HEARTBEAT:
                 if header.worker_id not in self.workers.keys():
-                    print("worker not in server")
+                    # print("worker not in server")
 
                     # depends on what i should do with wonky heartbeats
                     self.workers[header.worker_id] = addr
                     self.idle_workers.append(header.worker_id)
-                    print(f"added: {header.worker_id}")
+                    # print(f"added: {header.worker_id}")
                 
-                self.last_seen[header.worker_id] = time.time()
+                self.last_seen[header.worker_id] = time.monotonic()
             
             case MsgType.TASK_RESULT:
-                # print(f"Worker #{header.worker_id} answers task #{header.task_id} with {str(payload)}")
+                # # print(f"Worker #{header.worker_id} answers task #{header.task_id} with {str(payload)}")
                 found, received_n = struct.unpack(RESULT_FMT, payload)
 
                 if header.worker_id not in self.workers.keys():
-                    print(f"Worker who did not join attempted to answer")
+                    # print(f"Worker who did not join attempted to answer")
                     return
-                
-                success = found and received_n == self.expected[header.task_id]
 
-                if success:
-                    print(f"COR: Worker #{header.worker_id} answered correctly to task #{header.task_id} on attempt #{header.attempt_num}")
-                elif found:
-                    print(f"WRO: Worker #{header.worker_id} answered wrong to task #{header.task_id} on attempt #{header.attempt_num}")
-                else:
-                    print(f"NON: Worker #{header.worker_id} didn't find the answer to task #{header.task_id} on attempt #{header.attempt_num}")
+                f = self.in_flight.get(header.task_id)
+                success = found and received_n == self.expected[header.task_id]
 
                 if header.worker_id not in self.idle_workers:
                     self.idle_workers.append(header.worker_id)
+                
                 self.in_flight.pop(header.task_id, None)
 
                 if success:
                     if header.task_id not in self.completed_tasks:
+                        if f and header.attempt_num == 1:
+                            R = time.monotonic() - f.sent_at
+                            self.update_rto(header.worker_id, R)
+                        
                         self.completed_tasks.add(header.task_id)
                     else:
-                        print("Task Already Completed")
+                        # print("Task Already Completed")
                         self.duplicate_result_count += 1
+                        log(f"DUP_DROPPED task={header.task_id} worker={header.worker_id}")
 
                     self.sock.sendto(Header(MsgType.ACK_RESULT, 
                                         worker_id=header.worker_id,
@@ -152,17 +193,23 @@ class Server:
                     self.free_tasks.appendleft(header.task_id)
 
     def run(self):
+        init_log("server")
+
         while len(self.completed_tasks) != N_TASKS:
-
-            self.check_dead_workers(time.time())
-
             try: 
                 data, addr = self.sock.recvfrom(65535)
+                self.receive(data, addr)
             except socket.timeout:
                 data = None
-                self.send()
-                continue
+                pass
 
-            self.receive(data, addr)
+            now = time.monotonic()
+            if now - self.last_check >= CHECK_INTERVAL:
+                self.last_check = now
+                self.check_dead_workers(now)
+                self.check_timeouts(now)
 
-        print(self.completed_tasks)
+            self.dispatch() 
+            
+
+        # print(self.completed_tasks)

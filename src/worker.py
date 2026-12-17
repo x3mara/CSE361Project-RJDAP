@@ -5,7 +5,7 @@ import struct
 from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
 import hashlib
 from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
-
+from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
 @dataclass
@@ -40,8 +40,6 @@ class Worker():
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
-        # if self.rng.randint(0,3) == 0: # 25% chance of being lazy lol
-        #     return False, 0
         for n in range(start, end):
             if hashlib.shake_256(n.to_bytes(8, "big")).digest(DIGEST_SIZE) == target:
                 return True, n
@@ -68,6 +66,8 @@ class Worker():
                     attempt_num=attempt_num)
 
     def run(self):
+        init_log(f"worker{self.id}")
+
         while True:
 
             self.retransmit_pending()
@@ -80,6 +80,7 @@ class Worker():
 
             try:
                 header, payload = Header.unpack(data)
+                log_pkt("RX", header, len(data), addr)
             except ValueError as e:
                 print(f"Unpacking Packet Error: {e}")
                 continue
