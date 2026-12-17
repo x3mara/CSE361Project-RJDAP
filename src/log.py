@@ -1,12 +1,18 @@
 import time
+import os
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(BASE_DIR, "..")
 
 _f = None
 _role = "?"
 
-def init_log(role, folder="./logs"):
+def init_log(role, folder=None):
     global _f, _role
     _role = role
-    _f = open(f"{folder}/{role}.log", "w", buffering=1)   # line-buffered
+    folder = os.path.join(folder or os.environ.get("RJDAP_OUT", ROOT), "logs")
+    os.makedirs(folder, exist_ok=True)
+    _f = open(os.path.join(folder, f"{role}.log"), "w", buffering=1)
 
 def log(msg):
     line = f"{time.time():.6f} {_role} {msg}"

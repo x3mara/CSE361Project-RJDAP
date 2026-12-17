@@ -83,7 +83,8 @@ class Server:
             if now - self.last_seen[id] > DEAD_AFTER:
                 log(f"DEAD worker={id}")
                 self.last_seen.pop(id)
-                self.idle_workers.remove(id) # O(n) coz n is like 10
+                if id in self.idle_workers:
+                    self.idle_workers.remove(id) # O(n) coz n is like 10
                 self.workers.pop(id)
                 for tid, task in list(self.in_flight.items()):
                     if task.worker_id == id:
