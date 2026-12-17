@@ -24,6 +24,7 @@ class Server:
         self.reasm = Reassembler()
         self.in_flight: dict[int, InFlight] = dict()
         self.completed_tasks = set()
+        self.last_check = 0
 
         self.srtt = dict()
         self.rttvar = dict()
@@ -31,7 +32,6 @@ class Server:
 
         self.reassigned_task_count = 0
         self.duplicate_result_count = 0
-        self.last_check = 0
 
         self.generate_tasks()
 
@@ -193,7 +193,14 @@ class Server:
                 else:
                     self.free_tasks.appendleft(header.task_id)
 
+    def print_metrics(self):
+        total = time.monotonic() - self.t_start
+        print(f"total_completion_time   {total:.3f} s")
+        print(f"reassigned_task_count   {self.reassigned_task_count}")
+        print(f"duplicate_results_dropped {self.duplicate_result_count}")
+
     def run(self):
+        self.t_start = time.monotonic()
         init_log("server")
 
         while len(self.completed_tasks) != N_TASKS:
@@ -211,6 +218,5 @@ class Server:
                 self.check_timeouts(now)
 
             self.dispatch() 
-            
 
-        # print(self.completed_tasks)
+        self.print_metrics()

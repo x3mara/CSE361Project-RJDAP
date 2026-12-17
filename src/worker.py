@@ -95,6 +95,7 @@ class Worker():
                     result_payload = self.get_result(header.task_id, payload)
                     self.pending[header.task_id] = Result(result_payload, header.attempt_num, time.time())
                     self.send_result(header.task_id, header.attempt_num, result_payload)
-
+                case MsgType.ACK_RESULT:
+                    self.pending.pop(header.task_id, None)
             
             
