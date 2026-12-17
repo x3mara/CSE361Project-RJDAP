@@ -19,6 +19,9 @@ VERSION = 1
 HEADER_FMT = "!HBBHBBBBH"
 # magic, version, msg_type, task_id, worker_id, attempt_num, frag_index, frag_count, payload_len
 
+HEARTBEAT_FMT = "!I"
+# total idle time :+1:
+
 TASK_FMT = f"!{DIGEST_SIZE}sII"
 RESULT_FMT = "!?I"
 

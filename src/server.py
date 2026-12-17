@@ -2,8 +2,8 @@ import socket
 import time
 import hashlib, struct, random
 from collections import deque
-from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
-from config import N_WORKERS, DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
+from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT, HEARTBEAT_FMT
+from config import SERVER_SOCK_TIMEOUT, N_WORKERS, DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
 from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
@@ -17,7 +17,7 @@ class Server:
     def __init__(self, addr):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(addr)
-        self.sock.settimeout(0.1)
+        self.sock.settimeout(SERVER_SOCK_TIMEOUT)
         self.workers = dict() # has the ip addresses + ports
         self.idle_workers = deque()
         self.last_seen = dict()
@@ -34,6 +34,7 @@ class Server:
         self.duplicate_result_count = 0
         self.idle_since = dict()
         self.idle_total = 0.0
+        self.worker_idle_total = dict()
 
         self.generate_tasks()
 
@@ -164,6 +165,9 @@ class Server:
                     # self-healing
                     self.workers[header.worker_id] = addr
                     self.mark_idle(header.worker_id)
+
+                it, = struct.unpack(HEARTBEAT_FMT, payload)
+                self.worker_idle_total[header.worker_id] = it
                 
                 self.last_seen[header.worker_id] = time.monotonic()
                 busy = any(f.worker_id == header.worker_id for f in self.in_flight.values())
@@ -207,11 +211,13 @@ class Server:
 
     def print_metrics(self):
         total = time.monotonic() - self.t_start
-        print(f"total_completion_time   {total:.3f} s")
-        print(f"reassigned_task_count   {self.reassigned_task_count}")
+        idle_ms = sum(self.worker_idle_total.values())
+        dispatch_ms = int(self.idle_total * 1000)
+        print(f"total_completion_time     {total:.3f} s")
+        print(f"reassigned_task_count     {self.reassigned_task_count}")
         print(f"duplicate_results_dropped {self.duplicate_result_count}")
-        print(f"worker_idle_time_ms     {self.idle_total * 1000:.0f} (all workers), "
-          f"{self.idle_total * 1000 / N_WORKERS:.0f} (avg per worker)")
+        print(f"worker_idle_time_ms       {idle_ms} total, {idle_ms / N_WORKERS:.0f} per worker")
+        print(f"dispatch_wait_ms          {dispatch_ms} total, {dispatch_ms / N_WORKERS:.0f} per worker")
 
     def run(self):
         self.t_start = time.monotonic()

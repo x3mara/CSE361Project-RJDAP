@@ -2,9 +2,9 @@ import socket, time
 import random
 import threading
 import struct
-from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
+from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT, HEARTBEAT_FMT
 import hashlib
-from config import SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
+from config import WORKER_SOCK_TIMEOUT, SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
 from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
@@ -26,9 +26,12 @@ class Worker():
         self.pending: dict[int, Result] = dict()
         self.cache = dict()
         self.current_task = 0
+
+        self.idle_start = 0.0
+        self.idle_total = 0.0
         
         self.sock.bind(("127.0.0.1", 9100 + worker_id))
-        self.sock.settimeout(0.05)
+        self.sock.settimeout(WORKER_SOCK_TIMEOUT)
         # worker join
         self.sock.sendto(Header(MsgType.WORKER_JOIN, worker_id=worker_id).pack(),SERVER_ADDR)
         
@@ -37,7 +40,8 @@ class Worker():
 
     def _hb_loop(self):
         while not self.stop.is_set():
-            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task).pack(), SERVER_ADDR)
+            payload = struct.pack(HEARTBEAT_FMT, int(self.idle_total * 1000))
+            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task).pack(payload), SERVER_ADDR)
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
@@ -67,6 +71,7 @@ class Worker():
                     attempt_num=attempt_num)
 
     def run(self):
+        self.idle_start = time.monotonic()
         init_log(f"worker{self.id}")
 
         while True:
@@ -93,6 +98,7 @@ class Worker():
 
             match header.msg_type:
                 case MsgType.TASK_DISPATCH:
+                    self.idle_total += time.monotonic() - self.idle_start
                     self.current_task = header.task_id
                     try:
                         result_payload = self.get_result(header.task_id, payload)
@@ -101,6 +107,7 @@ class Worker():
                     
                     self.pending[header.task_id] = Result(result_payload, header.attempt_num, time.time())
                     self.send_result(header.task_id, header.attempt_num, result_payload)
+                    self.idle_start = time.monotonic()
                 case MsgType.ACK_RESULT:
                     self.pending.pop(header.task_id, None)
             
