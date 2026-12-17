@@ -3,7 +3,7 @@ import time
 import hashlib, struct, random
 from collections import deque
 from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT
-from config import DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
+from config import N_WORKERS, DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
 from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
@@ -32,6 +32,8 @@ class Server:
 
         self.reassigned_task_count = 0
         self.duplicate_result_count = 0
+        self.idle_since = dict()
+        self.idle_total = 0.0
 
         self.generate_tasks()
 
@@ -67,6 +69,11 @@ class Server:
     def backoff_rto(self, wid):
         self.rto[wid] = min(2 * self.get_rto(wid), RTO_MAX)
 
+    def mark_idle(self, wid):
+        if wid not in self.idle_workers:
+            self.idle_workers.append(wid)
+            self.idle_since[wid] = time.monotonic()
+    
     def check_timeouts(self, now: float):
         for tid, f in list(self.in_flight.items()):
             if now - f.sent_at > self.get_rto(f.worker_id):
@@ -86,6 +93,7 @@ class Server:
                 if id in self.idle_workers:
                     self.idle_workers.remove(id) # O(n) coz n is like 10
                 self.workers.pop(id)
+                self.idle_since.pop(id, None)
                 for tid, task in list(self.in_flight.items()):
                     if task.worker_id == id:
                         self.free_tasks.appendleft(tid)
@@ -104,6 +112,10 @@ class Server:
 
         wid = self.idle_workers.popleft()
         tid = self.free_tasks.popleft()
+
+        t = self.idle_since.pop(wid, None)
+        if t is not None:
+            self.idle_total += time.monotonic() - t
 
         self.attempts[tid] += 1
         self.in_flight[tid] = InFlight(wid, self.attempts[tid], time.monotonic())
@@ -142,21 +154,21 @@ class Server:
                     pass
                 else:
                     self.workers[header.worker_id] = addr
-                    self.idle_workers.append(header.worker_id)
+                    self.mark_idle(header.worker_id)
                     log(f"JOIN worker={header.worker_id}")
 
                     # print(f"added: {header.worker_id}")
 
             case MsgType.HEARTBEAT:
                 if header.worker_id not in self.workers.keys():
-                    # print("worker not in server")
-
-                    # depends on what i should do with wonky heartbeats
+                    # self-healing
                     self.workers[header.worker_id] = addr
-                    self.idle_workers.append(header.worker_id)
-                    # print(f"added: {header.worker_id}")
+                    self.mark_idle(header.worker_id)
                 
                 self.last_seen[header.worker_id] = time.monotonic()
+                busy = any(f.worker_id == header.worker_id for f in self.in_flight.values())
+                if header.task_id == 0 and not busy and header.worker_id not in self.idle_workers:
+                    self.mark_idle(header.worker_id)
             
             case MsgType.TASK_RESULT:
                 # # print(f"Worker #{header.worker_id} answers task #{header.task_id} with {str(payload)}")
@@ -170,7 +182,7 @@ class Server:
                 success = found and received_n == self.expected[header.task_id]
 
                 if header.worker_id not in self.idle_workers:
-                    self.idle_workers.append(header.worker_id)
+                    self.mark_idle(header.worker_id)
                 
                 self.in_flight.pop(header.task_id, None)
 
@@ -198,6 +210,8 @@ class Server:
         print(f"total_completion_time   {total:.3f} s")
         print(f"reassigned_task_count   {self.reassigned_task_count}")
         print(f"duplicate_results_dropped {self.duplicate_result_count}")
+        print(f"worker_idle_time_ms     {self.idle_total * 1000:.0f} (all workers), "
+          f"{self.idle_total * 1000 / N_WORKERS:.0f} (avg per worker)")
 
     def run(self):
         self.t_start = time.monotonic()
@@ -219,4 +233,7 @@ class Server:
 
             self.dispatch() 
 
+        now = time.monotonic()
+        for t in self.idle_since.values():
+            self.idle_total += now - t
         self.print_metrics()

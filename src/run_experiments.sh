@@ -1,11 +1,17 @@
 #!/bin/bash
+cd "$(dirname "$0")"
 IF=lo
 BASE_SEED=442004
 STAMP=$(date +%Y%m%d_%H%M%S)
-ROOT=../results/$STAMP
+ROOT=$(realpath -m ../results/$STAMP)
 
 clear_netem() { sudo tc qdisc del dev $IF root 2>/dev/null; }
-trap clear_netem EXIT
+cleanup() {
+  sudo pkill -INT -x tcpdump 2>/dev/null
+  pkill -f main.py 2>/dev/null
+  clear_netem
+}
+trap cleanup EXIT
 
 apply() {   # $1 = scenario
   clear_netem
@@ -30,23 +36,19 @@ for sc in baseline crash loss delay; do
     pkill -f main.py 2>/dev/null
     apply $sc
 
-    # pcap for the first two runs of each scenario
-    if [ $run -le 2 ]; then
-      sudo tcpdump -i $IF -Z "$USER" -w "$out/trace.pcap" \
-           "udp port 9000 or portrange 9101-9110" 2>/dev/null &
-      TD=$!
-      sleep 1
-    fi
+    sudo tcpdump -U -i $IF -Z "$USER" -w "$out/trace.pcap" \
+         "udp port 9000 or portrange 9101-9110" 2> "$out/tcpdump.txt" &
+    sleep 1
 
     echo "== $sc run $run (seed $seed)"
-    timeout 120 python3 main.py --scenario $sc --seed $seed --out "$out" > "$out/stdout.txt" 2>&1
+    timeout 120 python3 -u main.py --scenario $sc --seed $seed --out "$out" \
+         > "$out/stdout.txt" 2>&1
+    echo "exit=$?" >> "$out/stdout.txt"      # 124 means the run timed out
 
-    if [ $run -le 2 ]; then
-      sleep 1
-      sudo kill -INT $TD
-      wait $TD 2>/dev/null
-    fi
-
+    sleep 1
+    sudo pkill -INT -x tcpdump
+    sleep 1
+    pkill -f main.py 2>/dev/null             # orphaned workers after a timeout
     clear_netem
   done
 done

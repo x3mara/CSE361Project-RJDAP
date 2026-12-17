@@ -25,6 +25,7 @@ class Worker():
         self.rng = random.Random(SEED + worker_id)
         self.pending: dict[int, Result] = dict()
         self.cache = dict()
+        self.current_task = 0
         
         self.sock.bind(("127.0.0.1", 9100 + worker_id))
         self.sock.settimeout(0.05)
@@ -36,7 +37,7 @@ class Worker():
 
     def _hb_loop(self):
         while not self.stop.is_set():
-            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id).pack(), SERVER_ADDR)
+            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task).pack(), SERVER_ADDR)
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
@@ -92,7 +93,12 @@ class Worker():
 
             match header.msg_type:
                 case MsgType.TASK_DISPATCH:
-                    result_payload = self.get_result(header.task_id, payload)
+                    self.current_task = header.task_id
+                    try:
+                        result_payload = self.get_result(header.task_id, payload)
+                    finally: # i hate everybody and everything
+                        self.current_task = 0
+                    
                     self.pending[header.task_id] = Result(result_payload, header.attempt_num, time.time())
                     self.send_result(header.task_id, header.attempt_num, result_payload)
                 case MsgType.ACK_RESULT:
