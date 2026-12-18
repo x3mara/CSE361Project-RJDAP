@@ -3,7 +3,18 @@ cd "$(dirname "$0")"
 IF=lo
 BASE_SEED=442004
 STAMP=$(date +%Y%m%d_%H%M%S)
-ROOT=$(realpath -m ../results/$STAMP)
+
+# Run from a copy on the Linux filesystem (fast), then copy the results back.
+# Running directly on /mnt/c (Windows/OneDrive) makes every log write slow.
+REPO_SRC=$(pwd)
+FINAL=$(realpath -m "$REPO_SRC/../results/$STAMP")   # where results end up
+WORK=${WORK:-$HOME/rjdap_work}
+rm -rf "$WORK/src"
+mkdir -p "$WORK"
+cp -r "$REPO_SRC" "$WORK/src"
+rm -rf "$WORK/src/logs" "$WORK/src/__pycache__"
+cd "$WORK/src"
+ROOT=$WORK/results/$STAMP
 SCENARIOS=${SCENARIOS:-"baseline crash loss delay"}
 RUNS=${RUNS:-5}
 
@@ -13,6 +24,11 @@ cleanup() {
   pkill -f main.py 2>/dev/null
   clear_netem
   kill $KEEPALIVE 2>/dev/null
+  # copy whatever was produced back to the repo, also after Ctrl-C or a failure
+  if [ -d "$ROOT" ]; then
+    mkdir -p "$(dirname "$FINAL")"
+    cp -r "$ROOT" "$FINAL" && echo "results copied to: $FINAL"
+  fi
 }
 trap cleanup EXIT
 
@@ -74,4 +90,9 @@ for sc in $SCENARIOS; do
   done
 done
 
-echo "done: $ROOT"
+echo "sweep done: $ROOT"
+
+# summary + plots, written into the results folder before it is copied back
+if [ -f analyze.py ]; then
+  python3 analyze.py "$ROOT" || echo "analyze.py failed, results are still copied"
+fi
