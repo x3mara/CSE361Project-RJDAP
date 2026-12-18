@@ -1,9 +1,6 @@
 import multiprocessing as mp
 import argparse, os
 import threading
-from server import Server
-from worker import Worker
-from config import SERVER_ADDR, N_WORKERS
 
 p = argparse.ArgumentParser()
 p.add_argument("--out", default=None)
@@ -16,19 +13,27 @@ if args.out:
 if args.seed is not None:
     os.environ["RJDAP_SEED"] = str(args.seed)
 
+from server import Server, Crash
+from worker import Worker
+from config import SERVER_ADDR, N_WORKERS
+
 def run_worker(i):
     worker = Worker(i)
     worker.run()
 
 def main():
-    server = Server(SERVER_ADDR)
+
     workers = [mp.Process(target=run_worker, args=(i,), daemon=True)
-            for i in range(1, N_WORKERS+1)]
+                for i in range(1, N_WORKERS+1)]
+
+    crashes = dict()
+    if args.scenario == "crash":
+        crashes[1] = Crash(250, workers[0].kill)
+
+    server = Server(SERVER_ADDR, crashes)
+    
     for w in workers:
         w.start()
-
-    if args.scenario == "crash":
-        threading.Timer(0.2, workers[0].kill).start()
     
     server.run()
 

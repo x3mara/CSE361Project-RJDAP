@@ -5,6 +5,7 @@ from collections import deque
 from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT, HEARTBEAT_FMT
 from config import SERVER_SOCK_TIMEOUT, N_WORKERS, DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
 from log import init_log, log, log_pkt
+from typing import Callable
 
 from dataclasses import dataclass
 @dataclass
@@ -13,8 +14,13 @@ class InFlight:
     attempt_num: int
     sent_at: float
 
+@dataclass
+class Crash:
+    crash_after: int
+    on_crash: Callable
+
 class Server:
-    def __init__(self, addr):
+    def __init__(self, addr, crashes: dict[int, Crash] = dict()):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(addr)
         self.sock.settimeout(SERVER_SOCK_TIMEOUT)
@@ -35,6 +41,8 @@ class Server:
         self.idle_since = dict()
         self.idle_total = 0.0
         self.worker_idle_total = dict()
+
+        self.crashes = crashes
 
         self.generate_tasks()
 
@@ -132,6 +140,11 @@ class Server:
                         worker_id=wid,
                         task_id=tid,
                         attempt_num=self.attempts[tid])
+
+        cr = self.crashes.get(wid, None)
+        if cr and cr.crash_after < len(self.completed_tasks):
+            log(f"CRASH worker={wid} task={tid} completed={len(self.completed_tasks)}")
+            cr.on_crash()
 
         # print(f"J*bless workers: {self.idle_workers}")
 
