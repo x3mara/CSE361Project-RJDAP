@@ -25,8 +25,10 @@ apply() {   # $1 = scenario
   clear_netem
   case $1 in
     baseline|crash) ;;
-    loss)
+    loss)      # the required 10% scenario
       sudo tc qdisc add dev $IF root netem loss 10% ;;
+    loss[0-9]*)   # loss sweep for the plot, e.g. loss2 loss5 loss15
+      sudo tc qdisc add dev $IF root netem loss ${1#loss}% ;;
     delay)   # delay only packets sent FROM the server (source port 9000)
       sudo tc qdisc add dev $IF root handle 1: prio
       sudo tc qdisc add dev $IF parent 1:3 handle 30: netem delay 150ms
