@@ -1,6 +1,7 @@
 import socket
 import time
 import hashlib, struct, random
+import os, csv
 from collections import deque
 from header import Header, MsgType, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT, HEARTBEAT_FMT
 from config import SERVER_SOCK_TIMEOUT, N_WORKERS, DEAD_AFTER, SEED, N_TASKS, CHUNK_SIZE, DIGEST_SIZE, CHECK_INTERVAL, RTO_INIT, RTO_MAX, RTO_MIN, CLOCK_G
@@ -15,12 +16,18 @@ class InFlight:
     sent_at: float
 
 @dataclass
+class Task:
+    worker_id: int
+    attempt_num: int
+    completed_at: float
+
+@dataclass
 class Crash:
     crash_after: int
     on_crash: Callable
 
 class Server:
-    def __init__(self, addr, crashes: dict[int, Crash] = dict()):
+    def __init__(self, addr, crashes: dict[int, Crash] = dict(), scenario="baseline", run_id=0, netem="none"):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(addr)
         self.sock.settimeout(SERVER_SOCK_TIMEOUT)
@@ -41,7 +48,11 @@ class Server:
         self.idle_since = dict()
         self.idle_total = 0.0
         self.worker_idle_total = dict()
+        self.task_log: dict[int, Task] = dict()
 
+        self.scenario = scenario
+        self.run_id = run_id
+        self.netem = netem
         self.crashes = crashes
 
         self.generate_tasks()
@@ -227,6 +238,7 @@ class Server:
                         R = time.monotonic() - f.sent_at
                         self.update_rto(header.worker_id, R)
                     self.completed_tasks.add(header.task_id)
+                    self.task_log[header.task_id] = Task(header.worker_id,header.attempt_num,time.monotonic() - self.t_start)
                 else:
                     log(f"BAD_RESULT task={header.task_id} worker={header.worker_id} n={received_n}")
                     if is_owner and header.task_id not in self.free_tasks:
@@ -241,6 +253,32 @@ class Server:
         print(f"duplicate_results_dropped {self.duplicate_result_count}")
         print(f"worker_idle_time_ms       {idle_ms} total, {idle_ms / N_WORKERS:.0f} per worker")
         print(f"dispatch_wait_ms          {dispatch_ms} total, {dispatch_ms / N_WORKERS:.0f} per worker")
+
+    def write_csv(self):
+
+        total = time.monotonic() - self.t_start
+        idle_ms = sum(self.worker_idle_total.values())
+        dispatch_ms = int(self.idle_total * 1000)
+
+        out = os.environ.get("RJDAP_OUT", ".")
+        os.makedirs(out, exist_ok=True)
+
+        with open(os.path.join(out, "metrics.csv"), "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["scenario", "run", "netem", "seed", "total_completion_time_s",
+                        "reassigned_task_count", "duplicate_results_dropped",
+                        "worker_idle_time_ms", "dispatch_wait_ms"])
+            w.writerow([self.scenario, self.run_id, self.netem, SEED, f"{total:.3f}",
+                        self.reassigned_task_count, self.duplicate_result_count,
+                        idle_ms, dispatch_ms])
+
+        with open(os.path.join(out, "tasks.csv"), "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["task_id", "worker_id", "winning_attempt",
+                        "total_dispatches", "completed_at_s"])
+            for tid in sorted(self.task_log):
+                t = self.task_log[tid]
+                w.writerow([tid, t.worker_id, t.attempt_num, self.attempts[tid], f"{t.completed_at:.4f}"])
 
     def run(self):
         self.t_start = time.monotonic()
@@ -267,4 +305,6 @@ class Server:
         now = time.monotonic()
         for t in self.idle_since.values():
             self.idle_total += now - t
+
+        self.write_csv()
         self.print_metrics()

@@ -21,15 +21,19 @@ sudo -v || exit 1
 ( while true; do sudo -n true; sleep 60; done ) 2>/dev/null &
 KEEPALIVE=$!
 
-apply() {   # $1 = scenario
+apply() {   # $1 = scenario; sets NETEM to a label of what was applied
   clear_netem
+  NETEM="none"
   case $1 in
     baseline|crash) ;;
     loss)      # the required 10% scenario
-      sudo tc qdisc add dev $IF root netem loss 10% ;;
+      NETEM="loss 10%"
+      sudo tc qdisc add dev $IF root netem $NETEM ;;
     loss[0-9]*)   # loss sweep for the plot, e.g. loss2 loss5 loss15
-      sudo tc qdisc add dev $IF root netem loss ${1#loss}% ;;
+      NETEM="loss ${1#loss}%"
+      sudo tc qdisc add dev $IF root netem $NETEM ;;
     delay)   # delay only packets sent FROM the server (source port 9000)
+      NETEM="delay 150ms (server outbound)"
       sudo tc qdisc add dev $IF root handle 1: prio
       sudo tc qdisc add dev $IF parent 1:3 handle 30: netem delay 150ms
       sudo tc filter add dev $IF protocol ip parent 1: prio 3 u32 \
@@ -58,9 +62,9 @@ for sc in $SCENARIOS; do
     TPID=$!
     wait_tcpdump "$out/tcpdump.txt"          # replaces sleep 1
 
-    echo "== $sc run $run (seed $seed)"
-    timeout 120 python3 -u main.py --scenario $sc --seed $seed --out "$out" \
-         > "$out/stdout.txt" 2>&1
+    echo "== $sc run $run (seed $seed, netem: $NETEM)"
+    timeout 120 python3 -u main.py --scenario $sc --seed $seed --run $run \
+         --netem "$NETEM" --out "$out" > "$out/stdout.txt" 2>&1
     rc=$?
     echo "exit=$rc" >> "$out/stdout.txt"     # 124 means the run timed out
 

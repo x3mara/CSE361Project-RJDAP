@@ -6,6 +6,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--out", default=None)
 p.add_argument("--seed", type=int, default=None)
 p.add_argument("--scenario", default="baseline")
+p.add_argument("--run", type=int, default=0)
+p.add_argument("--netem", default="none")
 args = p.parse_args()
 
 if args.out:
@@ -30,7 +32,7 @@ def main():
     if args.scenario == "crash":
         crashes[1] = Crash(250, workers[0].kill)
 
-    server = Server(SERVER_ADDR, crashes)
+    server = Server(SERVER_ADDR, crashes, args.scenario, args.run, args.netem)
     
     for w in workers:
         w.start()
