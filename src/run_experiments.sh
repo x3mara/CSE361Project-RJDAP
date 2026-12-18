@@ -4,14 +4,22 @@ IF=lo
 BASE_SEED=442004
 STAMP=$(date +%Y%m%d_%H%M%S)
 ROOT=$(realpath -m ../results/$STAMP)
+SCENARIOS=${SCENARIOS:-"baseline crash loss delay"}
+RUNS=${RUNS:-5}
 
 clear_netem() { sudo tc qdisc del dev $IF root 2>/dev/null; }
 cleanup() {
   sudo pkill -INT -x tcpdump 2>/dev/null
   pkill -f main.py 2>/dev/null
   clear_netem
+  kill $KEEPALIVE 2>/dev/null
 }
 trap cleanup EXIT
+
+# ask for the password once, and keep sudo alive for the whole sweep
+sudo -v || exit 1
+( while true; do sudo -n true; sleep 60; done ) 2>/dev/null &
+KEEPALIVE=$!
 
 apply() {   # $1 = scenario
   clear_netem
@@ -27,29 +35,36 @@ apply() {   # $1 = scenario
   esac
 }
 
-for sc in baseline crash loss delay; do
-  for run in 1 2 3 4 5; do
+# block until tcpdump prints "listening on" (capture is live), max 5 s
+wait_tcpdump() {
+  for _ in $(seq 100); do
+    grep -q "listening on" "$1" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  echo "warning: tcpdump not ready, see $1"
+}
+
+for sc in $SCENARIOS; do
+  apply $sc                                  # once per scenario, not per run
+  for run in $(seq 1 $RUNS); do
     seed=$((BASE_SEED + run))
     out=$ROOT/$sc/run$run
     mkdir -p "$out"
 
-    pkill -f main.py 2>/dev/null
-    apply $sc
-
     sudo tcpdump -U -i $IF -Z "$USER" -w "$out/trace.pcap" \
          "udp port 9000 or portrange 9101-9110" 2> "$out/tcpdump.txt" &
-    sleep 1
+    TPID=$!
+    wait_tcpdump "$out/tcpdump.txt"          # replaces sleep 1
 
     echo "== $sc run $run (seed $seed)"
     timeout 120 python3 -u main.py --scenario $sc --seed $seed --out "$out" \
          > "$out/stdout.txt" 2>&1
-    echo "exit=$?" >> "$out/stdout.txt"      # 124 means the run timed out
+    rc=$?
+    echo "exit=$rc" >> "$out/stdout.txt"     # 124 means the run timed out
 
-    sleep 1
     sudo pkill -INT -x tcpdump
-    sleep 1
-    pkill -f main.py 2>/dev/null             # orphaned workers after a timeout
-    clear_netem
+    wait $TPID 2>/dev/null                   # returns as soon as the pcap is flushed and closed
+    [ $rc -ne 0 ] && pkill -f main.py 2>/dev/null   # orphaned workers, only after a failed run
   done
 done
 

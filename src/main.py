@@ -28,7 +28,7 @@ def main():
         w.start()
 
     if args.scenario == "crash":
-        threading.Timer(2.0, workers[0].kill).start()
+        threading.Timer(0.2, workers[0].kill).start()
     
     server.run()
 

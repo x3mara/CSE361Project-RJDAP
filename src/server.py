@@ -105,10 +105,12 @@ class Server:
     def dispatch(self):
 
         if len(self.idle_workers) == 0:
-            # # print("all workers are busy")
             return
+
+        while len(self.free_tasks) > 0 and self.free_tasks[0] in self.completed_tasks:
+            self.free_tasks.popleft()
+        
         if len(self.free_tasks) == 0:
-            # # print("no currently free tasks")
             return
 
         wid = self.idle_workers.popleft()
@@ -175,39 +177,47 @@ class Server:
                     self.mark_idle(header.worker_id)
             
             case MsgType.TASK_RESULT:
-                # # print(f"Worker #{header.worker_id} answers task #{header.task_id} with {str(payload)}")
-                found, received_n = struct.unpack(RESULT_FMT, payload)
 
                 if header.worker_id not in self.workers.keys():
-                    # print(f"Worker who did not join attempted to answer")
                     return
+                try:
+                    found, received_n = struct.unpack(RESULT_FMT, payload)
+                except struct.error:
+                    return
+                
 
                 f = self.in_flight.get(header.task_id)
-                success = found and received_n == self.expected[header.task_id]
-
-                if header.worker_id not in self.idle_workers:
-                    self.mark_idle(header.worker_id)
+                is_owner = f is not None and f.worker_id == header.worker_id
+                if is_owner:
+                    del self.in_flight[header.task_id]
+                self.mark_idle(header.worker_id)
                 
-                self.in_flight.pop(header.task_id, None)
+                if f and f.worker_id == header.worker_id:
+                    self.in_flight.pop(header.task_id, None)
 
-                if success:
-                    if header.task_id not in self.completed_tasks:
-                        if f and header.attempt_num == 1:
-                            R = time.monotonic() - f.sent_at
-                            self.update_rto(header.worker_id, R)
-                        
-                        self.completed_tasks.add(header.task_id)
-                    else:
-                        # print("Task Already Completed")
-                        self.duplicate_result_count += 1
-                        log(f"DUP_DROPPED task={header.task_id} worker={header.worker_id}")
+                h = Header(MsgType.ACK_RESULT, 
+                            worker_id=header.worker_id,
+                            task_id=header.task_id,
+                            attempt_num=header.attempt_num)
+                pkt = h.pack()
+                log_pkt("TX", h, len(pkt), self.workers[header.worker_id])
+                self.sock.sendto(pkt, addr)
 
-                    self.sock.sendto(Header(MsgType.ACK_RESULT, 
-                                        worker_id=header.worker_id,
-                                        task_id=header.task_id).pack(),
-                                        self.workers[header.worker_id])
+                if header.task_id in self.completed_tasks:
+                    self.duplicate_result_count += 1
+                    log(f"DUP_DROPPED task={header.task_id} worker={header.worker_id}")
+                    return
+
+                
+                if found and received_n == self.expected[header.task_id]:
+                    if is_owner and f and f.attempt_num == 1:
+                        R = time.monotonic() - f.sent_at
+                        self.update_rto(header.worker_id, R)
+                    self.completed_tasks.add(header.task_id)
                 else:
-                    self.free_tasks.appendleft(header.task_id)
+                    log(f"BAD_RESULT task={header.task_id} worker={header.worker_id} n={received_n}")
+                    if is_owner and header.task_id not in self.free_tasks:
+                        self.free_tasks.appendleft(header.task_id)
 
     def print_metrics(self):
         total = time.monotonic() - self.t_start
@@ -229,6 +239,8 @@ class Server:
                 self.receive(data, addr)
             except socket.timeout:
                 data = None
+                pass
+            except ConnectionResetError:
                 pass
 
             now = time.monotonic()

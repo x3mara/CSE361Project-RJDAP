@@ -4,7 +4,7 @@ import threading
 import struct
 from header import MsgType, Header, Reassembler, send_fragmented, TASK_FMT, RESULT_FMT, HEARTBEAT_FMT
 import hashlib
-from config import WORKER_SOCK_TIMEOUT, SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
+from config import RESULT_MAX_RETRIES, WORKER_SOCK_TIMEOUT, SERVER_ADDR, DIGEST_SIZE, HB_INTERVAL, SEED, RETRANSMIT_AFTER
 from log import init_log, log, log_pkt
 
 from dataclasses import dataclass
@@ -29,11 +29,16 @@ class Worker():
 
         self.idle_start = 0.0
         self.idle_total = 0.0
+
+        init_log(f"worker{self.id}")
         
         self.sock.bind(("127.0.0.1", 9100 + worker_id))
         self.sock.settimeout(WORKER_SOCK_TIMEOUT)
         # worker join
-        self.sock.sendto(Header(MsgType.WORKER_JOIN, worker_id=worker_id).pack(),SERVER_ADDR)
+        h = Header(MsgType.WORKER_JOIN, worker_id=worker_id)
+        pkt = h.pack()
+        log_pkt("TX",h,len(pkt),SERVER_ADDR)
+        self.sock.sendto(pkt,SERVER_ADDR)
         
         self.stop = threading.Event()
         threading.Thread(target=self._hb_loop, daemon=True).start()
@@ -41,7 +46,10 @@ class Worker():
     def _hb_loop(self):
         while not self.stop.is_set():
             payload = struct.pack(HEARTBEAT_FMT, int(self.idle_total * 1000))
-            self.sock.sendto(Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task).pack(payload), SERVER_ADDR)
+            h = Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task)
+            pkt = h.pack(payload)
+            log_pkt("TX", h, len(pkt), SERVER_ADDR)
+            self.sock.sendto(pkt, SERVER_ADDR)
             self.stop.wait(HB_INTERVAL)
 
     def run_task(self, target, start, end):
@@ -56,6 +64,8 @@ class Worker():
             if now - result.last_sent > RETRANSMIT_AFTER:
                 self.pending.pop(tid)
                 self.pending[tid] = Result(result.payload, result.attempt_num, now, result.retries + 1)
+                if self.pending[tid].retries > RESULT_MAX_RETRIES:
+                    continue
                 self.send_result(tid, result.attempt_num, result.payload)
 
     def get_result(self, task_id, payload):
@@ -72,7 +82,6 @@ class Worker():
 
     def run(self):
         self.idle_start = time.monotonic()
-        init_log(f"worker{self.id}")
 
         while True:
 
@@ -83,12 +92,13 @@ class Worker():
             except socket.timeout:
                 data = None
                 continue
+            except ConnectionResetError:
+                continue
 
             try:
                 header, payload = Header.unpack(data)
                 log_pkt("RX", header, len(data), addr)
             except ValueError as e:
-                print(f"Unpacking Packet Error: {e}")
                 continue
     
             payload = self.reasm.add(header, payload)
