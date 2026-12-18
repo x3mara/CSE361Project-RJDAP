@@ -65,6 +65,7 @@ class Worker():
                 self.pending.pop(tid)
                 self.pending[tid] = Result(result.payload, result.attempt_num, now, result.retries + 1)
                 if self.pending[tid].retries > RESULT_MAX_RETRIES:
+                    del self.pending[tid]
                     continue
                 self.send_result(tid, result.attempt_num, result.payload)
 

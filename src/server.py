@@ -192,8 +192,11 @@ class Server:
                     self.workers[header.worker_id] = addr
                     self.mark_idle(header.worker_id)
 
-                it, = struct.unpack(HEARTBEAT_FMT, payload)
-                self.worker_idle_total[header.worker_id] = it
+                try:
+                    it, = struct.unpack(HEARTBEAT_FMT, payload)
+                    self.worker_idle_total[header.worker_id] = it
+                except struct.error:
+                    pass
                 
                 self.last_seen[header.worker_id] = time.monotonic()
                 busy = any(f.worker_id == header.worker_id for f in self.in_flight.values())
