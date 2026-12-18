@@ -23,10 +23,10 @@ current_results/       raw output of the latest full sweep (logs, pcaps, CSVs)
 ## Requirements
 
 - Python 3.10 or newer (the code uses `match`). Only the standard library is needed to run the protocol.
-- `matplotlib`, only for the plots in `analyze.py`: `pip install matplotlib`
+- `matplotlib`, only for the plots in `analyze.py`: `sudo apt install python3-matplotlib` (or `pip install matplotlib`)
 - For the experiments: Linux (or WSL2) with `tc` (iproute2), `tcpdump` and `sudo`.
 
-Tested on: **<OS, e.g. Ubuntu 24.04 on WSL2>**, **Python <3.x.y>**.
+Tested on: **Windows 11** with **Python 3.14.3** (single runs), and **WSL2 (Ubuntu)** with **Python 3.12.3** (all experiments in `current_results/`).
 
 ## Quick start (single run, no network impairment)
 
@@ -40,9 +40,11 @@ python3 main.py --scenario crash --seed 442005 --out ../results/test
 
 | Option | Meaning |
 |---|---|
-| `--scenario` | `baseline` (default) or `crash` (hard-kills worker 1 0.2 s into the run). The loss and delay scenarios are applied by netem, outside the program. |
+| `--scenario` | `baseline` (default) or `crash` (hard-kills worker 1 once 250 tasks are complete, right after it is sent a task). Other names are only labels; loss and delay are applied by netem, outside the program. |
 | `--seed` | Seed for task generation (default 442004). |
 | `--out` | Folder for `logs/`, `metrics.csv` and `tasks.csv` (default: repo root). |
+| `--run` | Run number, written to `metrics.csv` (default 0). |
+| `--netem` | Label of the network impairment, written to `metrics.csv` (default `none`). |
 
 The server prints the metrics when all 1,000 tasks are done and then stops the workers.
 
@@ -53,13 +55,18 @@ cd src
 ./run_experiments.sh
 ```
 
-This asks for the sudo password once, then runs each scenario 5 times with seeds 442005 to 442009. Every run is captured with tcpdump. The output goes to `results/<timestamp>/<scenario>/run<N>/`.
+This asks for the sudo password once, then:
+
+1. copies `src/` to `~/rjdap_work/src` and runs from there (the Linux filesystem is much faster than `/mnt/c` under WSL; set `WORK=...` to use another folder),
+2. runs each scenario 5 times with seeds 442005 to 442009, capturing every run with tcpdump,
+3. runs `analyze.py` on the results,
+4. copies everything back to `results/<timestamp>/<scenario>/run<N>/` in the repo (also after Ctrl+C or a failure).
 
 Optional variables:
 
 ```bash
-SCENARIOS="loss" RUNS=1 ./run_experiments.sh                         # quick check
-SCENARIOS="baseline loss2 loss5 loss loss15" ./run_experiments.sh    # loss sweep for the plot
+SCENARIOS="loss" RUNS=1 ./run_experiments.sh        # quick check
+SCENARIOS="baseline crash delay loss1 loss2 loss5 loss loss15 loss20" ./run_experiments.sh   # full sweep (as in current_results/)
 ```
 
 ### Scenarios and netem commands
@@ -69,7 +76,7 @@ All scenarios run on the loopback interface (`lo`). The script applies and remov
 | Scenario | netem command | Acceptance criterion |
 |---|---|---|
 | `baseline` | none | 1,000 tasks complete, 0 duplicates |
-| `crash` | none; worker 1 is killed with SIGKILL at 0.2 s | server detects it, reassigns its tasks, 100% complete |
+| `crash` | none; worker 1 is hard-killed (SIGKILL) after 250 tasks complete, while it holds a task | server detects it, reassigns its tasks, 100% complete |
 | `loss` | `sudo tc qdisc add dev lo root netem loss 10%` | duplicates suppressed, no result counted twice |
 | `delay` | see below (150 ms on server outbound only) | workers handle delayed ACKs without crashing or retransmitting forever |
 | `lossN` | `sudo tc qdisc add dev lo root netem loss N%` | used for the loss vs. reassignment plot |
@@ -95,7 +102,7 @@ On Windows, use [Clumsy](https://jagt.github.io/clumsy/) for manual loss or dela
 | File | Contents |
 |---|---|
 | `stdout.txt` | metrics printed by the server, plus `exit=<code>` (124 means the run timed out) |
-| `metrics.csv` | one row: seed and the metrics below |
+| `metrics.csv` | one row: scenario, run, netem, seed and the metrics below |
 | `tasks.csv` | task distribution: `task_id, worker_id, winning_attempt, total_dispatches, completed_at_s` |
 | `logs/*.log` | every sent and received packet, with timestamp, type, task, worker, attempt and fragment |
 | `trace.pcap` | tcpdump capture (UDP port 9000 and ports 9101 to 9110), opens in Wireshark |
@@ -120,7 +127,33 @@ cd src
 python3 analyze.py ../results/<timestamp>
 ```
 
-This writes `summary.csv` (min, median and max of every metric per scenario) and `loss_vs_reassign.png` to that folder.
+`run_experiments.sh` runs this automatically at the end. It writes into the results folder:
+
+| File | Shows |
+|---|---|
+| `summary.csv` | min, median and max of every metric, per scenario |
+| `loss_vs_reassign.png` | packet loss (0 to 20%) vs. reassigned tasks and dropped duplicates (median of 5 runs) |
+| `completion_time.png` | total completion time per scenario (median, min-max) |
+| `tasks_per_worker.png` | task distribution across the 4 workers, per scenario |
+| `progress_over_time.png` | tasks completed over time for baseline, crash, loss and delay |
+| `crash_timeline.png` | crash run: each worker's completions, the kill, the timeout and reassignment, and dead-worker detection |
+| `rto_over_time.png` | adaptive RTO and SRTT per worker over time (from `logs/server.log`) |
+
+## Results
+
+`current_results/` holds the final sweep: 9 scenarios x 5 runs, each with logs, `trace.pcap`, `metrics.csv` and `tasks.csv`, plus the summary and plots above. All 45 runs completed all 1,000 tasks. Medians:
+
+| Scenario | Completion time (s) | Reassigned | Duplicates dropped |
+|---|---|---|---|
+| baseline | 0.59 | 0 | 0 |
+| crash | 0.71 | 1 | 0 |
+| loss 1% | 1.7 | 19 | 14 |
+| loss 2% | 3.0 | 38 | 33 |
+| loss 5% | 5.7 | 85 | 86 |
+| loss 10% | 13.2 | 174 | 157 |
+| loss 15% | 16.6 | 211 | 222 |
+| loss 20% | 31.1 | 277 | 262 |
+| delay 150 ms | 38.1 | 0 | 0 |
 
 ## Configuration
 
