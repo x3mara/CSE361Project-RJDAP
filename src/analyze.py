@@ -39,7 +39,14 @@ def by_scenario(runs):
     groups = defaultdict(list)
     for r in runs:
         groups[r["scenario"]].append(r)
-    return groups
+
+    # order: baseline, crash, delay, then the loss scenarios by increasing rate
+    def key(sc):
+        rate = loss_rate(groups[sc][0]["netem"])
+        if sc.startswith("loss") and rate is not None:
+            return (1, rate)
+        return (0, ["baseline", "crash", "delay"].index(sc) if sc in ("baseline", "crash", "delay") else 9)
+    return {sc: groups[sc] for sc in sorted(groups, key=key)}
 
 
 def loss_rate(netem):
@@ -84,10 +91,10 @@ def plot_loss(root, runs):
     fig, ax = plt.subplots()
     for metric, label in [("reassigned_task_count", "reassigned tasks"),
                           ("duplicate_results_dropped", "duplicates dropped")]:
-        meds, errs = zip(*(med_err([float(r[metric]) for r in pts[k]]) for k in x))
-        ax.errorbar(x, meds, yerr=list(zip(*errs)), fmt="o-", capsize=4, label=label)
+        meds = [st.median(float(r[metric]) for r in pts[k]) for k in x]
+        ax.plot(x, meds, "o-", label=label)
     ax.set_xlabel("Packet loss (%)")
-    ax.set_ylabel("Count per 1,000 tasks (median, min-max)")
+    ax.set_ylabel("Count per 1,000 tasks (median of runs)")
     ax.set_title("Network loss vs. reassignment count")
     ax.grid(alpha=0.3)
     ax.legend()
@@ -100,6 +107,7 @@ def plot_completion(root, groups):
                        for n in names))
     fig, ax = plt.subplots()
     ax.bar(names, meds, yerr=list(zip(*errs)), capsize=4)
+    ax.tick_params(axis="x", labelrotation=30)
     ax.set_ylabel("Total completion time (s)")
     ax.set_title("Completion time per scenario (median, min-max)")
     ax.grid(axis="y", alpha=0.3)
