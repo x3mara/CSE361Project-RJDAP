@@ -1,0 +1,2 @@
+scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,worker_compute_time_ms,dispatch_wait_ms
+baseline,0,none,442004,3.065,0,0,622,9951,29

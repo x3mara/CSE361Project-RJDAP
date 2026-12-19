@@ -18,6 +18,7 @@ src/
   analyze.py           min/median/max summary and plots from a results folder
 reports/               project proposal and Mini-RFC
 current_results/       raw output of the latest full sweep (logs, pcaps, CSVs)
+fragmentation_results/ one baseline run with 500-byte digests, showing fragmentation
 ```
 
 ## Requirements
@@ -155,6 +156,10 @@ python3 analyze.py ../results/<timestamp>
 | loss 15% | 44.0 | 306 | 246 |
 | loss 20% | 77.8 | 377 | 292 |
 | delay 150 ms | 38.1 | 0 | 0 |
+
+### Fragmentation
+
+The sweep above uses 32-byte digests, so no packet is fragmented. `fragmentation_results/` holds one extra baseline run with `DIGEST_SIZE = 500`, where every 508-byte task payload is sent as two fragments (512 and 28 bytes). All 1,000 tasks completed with 0 reassignments and 0 duplicates, in 3.07 s. Every dispatch was reassembled correctly: a task only counts as complete when the worker returns the right value, which requires the full 500-byte target. The run was made on Windows without netem or tcpdump, so it has logs and CSVs but no pcap. See `fragmentation_results/README.md`.
 
 ## Configuration
 
