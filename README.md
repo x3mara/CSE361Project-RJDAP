@@ -116,6 +116,7 @@ On Windows, use [Clumsy](https://jagt.github.io/clumsy/) for manual loss or dela
 | `reassigned_task_count` | tasks dispatched again after a timeout or a dead worker |
 | `duplicate_results_dropped` | results for already completed tasks, ACKed but not counted |
 | `worker_idle_time_ms` | time workers spent waiting for a task, measured on the workers and reported in heartbeats |
+| `worker_compute_time_ms` | time workers spent computing tasks and sending results, measured and reported the same way |
 | `dispatch_wait_ms` | time the server kept a free worker waiting, measured on the server |
 
 Note: timings include the overhead of tcpdump and per-packet logging, which run on every run.
@@ -145,15 +146,15 @@ python3 analyze.py ../results/<timestamp>
 
 | Scenario | Completion time (s) | Reassigned | Duplicates dropped |
 |---|---|---|---|
-| baseline | 0.59 | 0 | 0 |
-| crash | 0.71 | 1 | 0 |
-| loss 1% | 1.7 | 19 | 14 |
-| loss 2% | 3.0 | 38 | 33 |
-| loss 5% | 5.7 | 85 | 86 |
-| loss 10% | 13.2 | 174 | 157 |
-| loss 15% | 16.6 | 211 | 222 |
-| loss 20% | 31.1 | 277 | 262 |
-| delay 150 ms | 38.1 | 0 | 0 |
+| baseline | 0.58 | 0 | 0 |
+| crash | 0.68 | 1 | 0 |
+| loss 1% | 2.0 | 21 | 18 |
+| loss 2% | 2.9 | 36 | 30 |
+| loss 5% | 8.1 | 103 | 77 |
+| loss 10% | 14.3 | 177 | 144 |
+| loss 15% | 21.3 | 238 | 195 |
+| loss 20% | 27.1 | 296 | 264 |
+| delay 150 ms | 38.2 | 0 | 0 |
 
 ## Configuration
 

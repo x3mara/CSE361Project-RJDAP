@@ -48,6 +48,7 @@ class Server:
         self.idle_since = dict()
         self.idle_total = 0.0
         self.worker_idle_total = dict()
+        self.worker_compute_total = dict()
         self.task_log: dict[int, Task] = dict()
 
         self.scenario = scenario
@@ -150,7 +151,7 @@ class Server:
                         self.payloads[tid],
                         worker_id=wid,
                         task_id=tid,
-                        attempt_num=self.attempts[tid])
+                        attempt_num=min(self.attempts[tid], 255))
 
         cr = self.crashes.get(wid, None)
         if cr and cr.crash_after < len(self.completed_tasks):
@@ -193,8 +194,9 @@ class Server:
                     self.mark_idle(header.worker_id)
 
                 try:
-                    it, = struct.unpack(HEARTBEAT_FMT, payload)
+                    it, ct = struct.unpack(HEARTBEAT_FMT, payload)
                     self.worker_idle_total[header.worker_id] = it
+                    self.worker_compute_total[header.worker_id] = ct
                 except struct.error:
                     pass
                 
@@ -248,17 +250,20 @@ class Server:
     def print_metrics(self):
         total = time.monotonic() - self.t_start
         idle_ms = sum(self.worker_idle_total.values())
+        compute_ms = sum(self.worker_compute_total.values())
         dispatch_ms = int(self.idle_total * 1000)
         print(f"total_completion_time     {total:.3f} s")
         print(f"reassigned_task_count     {self.reassigned_task_count}")
         print(f"duplicate_results_dropped {self.duplicate_result_count}")
         print(f"worker_idle_time_ms       {idle_ms} total, {idle_ms / N_WORKERS:.0f} per worker")
+        print(f"worker_compute_time_ms    {compute_ms} total, {compute_ms / N_WORKERS:.0f} per worker")
         print(f"dispatch_wait_ms          {dispatch_ms} total, {dispatch_ms / N_WORKERS:.0f} per worker")
 
     def write_csv(self):
 
         total = time.monotonic() - self.t_start
         idle_ms = sum(self.worker_idle_total.values())
+        compute_ms = sum(self.worker_compute_total.values())
         dispatch_ms = int(self.idle_total * 1000)
 
         out = os.environ.get("RJDAP_OUT", ".")
@@ -268,10 +273,10 @@ class Server:
             w = csv.writer(f)
             w.writerow(["scenario", "run", "netem", "seed", "total_completion_time_s",
                         "reassigned_task_count", "duplicate_results_dropped",
-                        "worker_idle_time_ms", "dispatch_wait_ms"])
+                        "worker_idle_time_ms", "worker_compute_time_ms", "dispatch_wait_ms"])
             w.writerow([self.scenario, self.run_id, self.netem, SEED, f"{total:.3f}",
                         self.reassigned_task_count, self.duplicate_result_count,
-                        idle_ms, dispatch_ms])
+                        idle_ms, compute_ms, dispatch_ms])
 
         with open(os.path.join(out, "tasks.csv"), "w", newline="") as f:
             w = csv.writer(f)

@@ -1,2 +1,2 @@
-scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,dispatch_wait_ms
-loss5,5,loss 5%,442009,5.722,79,77,15176,6827
+scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,worker_compute_time_ms,dispatch_wait_ms
+loss5,5,loss 5%,442009,6.516,103,77,24072,1659,741

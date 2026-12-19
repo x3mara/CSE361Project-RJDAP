@@ -1,2 +1,2 @@
-scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,dispatch_wait_ms
-delay,4,delay 150ms (server outbound),442008,38.112,0,0,149848,46
+scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,worker_compute_time_ms,dispatch_wait_ms
+delay,4,delay 150ms (server outbound),442008,38.180,0,0,150141,2176,66

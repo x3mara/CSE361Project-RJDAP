@@ -1,6 +1,7 @@
-total_completion_time     41.217 s
-reassigned_task_count     336
-duplicate_results_dropped 262
-worker_idle_time_ms       155134 total, 38784 per worker
-dispatch_wait_ms          7326 total, 1832 per worker
+total_completion_time     31.232 s
+reassigned_task_count     274
+duplicate_results_dropped 264
+worker_idle_time_ms       122955 total, 30739 per worker
+worker_compute_time_ms    1813 total, 453 per worker
+dispatch_wait_ms          8519 total, 2130 per worker
 exit=0

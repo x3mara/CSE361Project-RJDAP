@@ -20,7 +20,8 @@ matplotlib.use("Agg")              # no window, just files
 import matplotlib.pyplot as plt
 
 METRICS = ["total_completion_time_s", "reassigned_task_count",
-           "duplicate_results_dropped", "worker_idle_time_ms", "dispatch_wait_ms"]
+           "duplicate_results_dropped", "worker_idle_time_ms", "worker_compute_time_ms",
+           "dispatch_wait_ms"]
 
 
 def read_csv(path):
@@ -65,7 +66,9 @@ def summary(root, groups):
     rows = []
     for sc, rs in groups.items():
         for metric in METRICS:
-            vals = [float(r[metric]) for r in rs]
+            vals = [float(r[metric]) for r in rs if r.get(metric)]
+            if not vals:
+                continue
             rows.append([sc, metric, len(vals), min(vals), st.median(vals), max(vals)])
     with open(root / "summary.csv", "w", newline="") as f:
         w = csv.writer(f)

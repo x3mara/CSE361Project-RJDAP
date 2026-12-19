@@ -27,8 +27,10 @@ class Worker():
         self.cache = dict()
         self.current_task = 0
 
-        self.idle_start = 0.0
+        self.idle_start = time.monotonic()
         self.idle_total = 0.0
+        self.busy_start = None
+        self.busy_total = 0.0
 
         init_log(f"worker{self.id}")
         
@@ -43,9 +45,18 @@ class Worker():
         self.stop = threading.Event()
         threading.Thread(target=self._hb_loop, daemon=True).start()
 
+    def times_ms(self):
+        now = time.monotonic()
+        idle, busy, busy_start = self.idle_total, self.busy_total, self.busy_start
+        if busy_start is None:
+            idle += now - self.idle_start
+        else:
+            busy += now - busy_start
+        return int(idle * 1000), int(busy * 1000)
+
     def _hb_loop(self):
         while not self.stop.is_set():
-            payload = struct.pack(HEARTBEAT_FMT, int(self.idle_total * 1000))
+            payload = struct.pack(HEARTBEAT_FMT, *self.times_ms())
             h = Header(MsgType.HEARTBEAT, worker_id=self.id, task_id=self.current_task)
             pkt = h.pack(payload)
             log_pkt("TX", h, len(pkt), SERVER_ADDR)
@@ -110,16 +121,21 @@ class Worker():
 
             match header.msg_type:
                 case MsgType.TASK_DISPATCH:
-                    self.idle_total += time.monotonic() - self.idle_start
+                    now = time.monotonic()
+                    self.busy_start = now
+                    self.idle_total += now - self.idle_start
                     self.current_task = header.task_id
                     try:
                         result_payload = self.get_result(header.task_id, payload)
                     finally: # i hate everybody and everything
                         self.current_task = 0
-                    
+
                     self.pending[header.task_id] = Result(result_payload, header.attempt_num, time.time())
                     self.send_result(header.task_id, header.attempt_num, result_payload)
-                    self.idle_start = time.monotonic()
+                    now = time.monotonic()
+                    self.busy_total += now - self.busy_start
+                    self.idle_start = now
+                    self.busy_start = None
                 case MsgType.ACK_RESULT:
                     self.pending.pop(header.task_id, None)
             
