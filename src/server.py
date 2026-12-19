@@ -218,11 +218,8 @@ class Server:
                 if is_owner:
                     del self.in_flight[header.task_id]
                 self.mark_idle(header.worker_id)
-                
-                if f and f.worker_id == header.worker_id:
-                    self.in_flight.pop(header.task_id, None)
 
-                h = Header(MsgType.ACK_RESULT, 
+                h =Header(MsgType.ACK_RESULT, 
                             worker_id=header.worker_id,
                             task_id=header.task_id,
                             attempt_num=header.attempt_num)
@@ -241,6 +238,7 @@ class Server:
                         R = time.monotonic() - f.sent_at
                         self.update_rto(header.worker_id, R)
                     self.completed_tasks.add(header.task_id)
+                    self.in_flight.pop(header.task_id, None)
                     self.task_log[header.task_id] = Task(header.worker_id,header.attempt_num,time.monotonic() - self.t_start)
                 else:
                     log(f"BAD_RESULT task={header.task_id} worker={header.worker_id} n={received_n}")

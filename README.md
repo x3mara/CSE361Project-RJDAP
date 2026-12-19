@@ -26,7 +26,7 @@ current_results/       raw output of the latest full sweep (logs, pcaps, CSVs)
 - `matplotlib`, only for the plots in `analyze.py`: `sudo apt install python3-matplotlib` (or `pip install matplotlib`)
 - For the experiments: Linux (or WSL2) with `tc` (iproute2), `tcpdump` and `sudo`.
 
-Tested on: **Windows 11** with **Python 3.14.3** (single runs), and **WSL2 (Ubuntu)** with **Python 3.12.3** (all experiments in `current_results/`).
+Tested on: **Windows 11** with **Python 3.14.3** (single runs), and **WSL2 (Ubuntu)** with **Python 3.12.3** and **matplotlib 3.6.3** (all experiments and plots in `current_results/`).
 
 ## Quick start (single run, no network impairment)
 
@@ -162,11 +162,11 @@ All constants are in `src/config.py`. The main ones:
 | Constant | Value | Purpose |
 |---|---|---|
 | `N_TASKS`, `N_WORKERS` | 1000, 4 | task queue size and worker pool |
-| `MAX_PAYLOAD` | 512 | maximum payload per packet; larger messages are fragmented |
+| `MAX_PAYLOAD` | 512 | maximum UDP payload per packet, including the 16-byte header; messages over 496 bytes are fragmented |
 | `HB_INTERVAL`, `DEAD_AFTER` | 0.1 s, 0.6 s | heartbeat period; a worker is declared dead after 6 missed heartbeats |
 | `RTO_INIT`, `RTO_MIN`, `RTO_MAX` | 0.2, 0.2, 2.0 s | adaptive per-worker task timeout (SRTT + 4·RTTVAR, Karn's rule, exponential backoff) |
 | `RETRANSMIT_AFTER`, `RESULT_MAX_RETRIES` | 0.5 s, 5 | worker result retransmission timer and cap |
-| `DIGEST_SIZE` | 32 | hash size; raise it above 504 to force fragmentation (task payload = digest + 8 bytes) |
+| `DIGEST_SIZE` | 32 | hash size; raise it above 488 to force fragmentation (task payload = digest + 8 bytes) |
 
 ## Demo video
 

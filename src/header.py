@@ -26,6 +26,8 @@ TASK_FMT = f"!{DIGEST_SIZE}sII"
 RESULT_FMT = "!?I"
 
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
+CHECKSUM_SIZE = 4
+FRAG_SIZE = MAX_PAYLOAD - HEADER_SIZE - CHECKSUM_SIZE
 
 @dataclass
 class Header:
@@ -67,7 +69,7 @@ class Header:
         return cls(MsgType(mt), ti, wi, an, fi, fc, pl), payload
 
 def send_fragmented(sock, addr, msg_type, payload, **fields):
-    chunks = [payload[i:i+MAX_PAYLOAD] for i in range(0, max(len(payload), 1), MAX_PAYLOAD)]
+    chunks = [payload[i:i+FRAG_SIZE] for i in range(0, max(len(payload), 1), FRAG_SIZE)]
     for i, c in enumerate(chunks):
         h = Header(msg_type, frag_index=i, frag_count=len(chunks), **fields)
         pkt = h.pack(c)
