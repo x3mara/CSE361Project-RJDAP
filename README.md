@@ -146,15 +146,15 @@ python3 analyze.py ../results/<timestamp>
 
 | Scenario | Completion time (s) | Reassigned | Duplicates dropped |
 |---|---|---|---|
-| baseline | 0.58 | 0 | 0 |
-| crash | 0.68 | 1 | 0 |
-| loss 1% | 2.0 | 21 | 18 |
-| loss 2% | 2.9 | 36 | 30 |
-| loss 5% | 8.1 | 103 | 77 |
-| loss 10% | 14.3 | 177 | 144 |
-| loss 15% | 21.3 | 238 | 195 |
-| loss 20% | 27.1 | 296 | 264 |
-| delay 150 ms | 38.2 | 0 | 0 |
+| baseline | 0.93 | 0 | 0 |
+| crash | 1.18 | 1 | 0 |
+| loss 1% | 2.6 | 26 | 20 |
+| loss 2% | 4.3 | 41 | 30 |
+| loss 5% | 9.2 | 104 | 90 |
+| loss 10% | 21.2 | 205 | 150 |
+| loss 15% | 44.0 | 306 | 246 |
+| loss 20% | 77.8 | 377 | 292 |
+| delay 150 ms | 38.1 | 0 | 0 |
 
 ## Configuration
 
@@ -171,7 +171,7 @@ All constants are in `src/config.py`. The main ones:
 
 ## Demo video
 
-https://drive.google.com/file/d/1rDnUQxhABd9InW_DNyDD3opyYjFL1sw9/view?usp=sharing
+Phase 1 demo (prototype): https://drive.google.com/file/d/1rDnUQxhABd9InW_DNyDD3opyYjFL1sw9/view?usp=sharing
 
 ## Team
 

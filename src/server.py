@@ -90,6 +90,9 @@ class Server:
     def backoff_rto(self, wid):
         self.rto[wid] = min(2 * self.get_rto(wid), RTO_MAX)
 
+    def is_busy(self, wid):
+        return any(f.worker_id == wid for f in self.in_flight.values())
+
     def mark_idle(self, wid):
         if wid not in self.idle_workers:
             self.idle_workers.append(wid)
@@ -201,8 +204,7 @@ class Server:
                     pass
                 
                 self.last_seen[header.worker_id] = time.monotonic()
-                busy = any(f.worker_id == header.worker_id for f in self.in_flight.values())
-                if header.task_id == 0 and not busy and header.worker_id not in self.idle_workers:
+                if header.task_id == 0 and not self.is_busy(header.worker_id) and header.worker_id not in self.idle_workers:
                     self.mark_idle(header.worker_id)
             
             case MsgType.TASK_RESULT:
@@ -216,10 +218,10 @@ class Server:
                 
 
                 f = self.in_flight.get(header.task_id)
-                is_owner = f is not None and f.worker_id == header.worker_id
+                is_owner = (f is not None and f.worker_id == header.worker_id
+                            and min(f.attempt_num, 255) == header.attempt_num)
                 if is_owner:
                     del self.in_flight[header.task_id]
-                self.mark_idle(header.worker_id)
 
                 h =Header(MsgType.ACK_RESULT, 
                             worker_id=header.worker_id,
@@ -232,10 +234,7 @@ class Server:
                 if header.task_id in self.completed_tasks:
                     self.duplicate_result_count += 1
                     log(f"DUP_DROPPED task={header.task_id} worker={header.worker_id}")
-                    return
-
-                
-                if found and received_n == self.expected[header.task_id]:
+                elif found and received_n == self.expected[header.task_id]:
                     if is_owner and f and f.attempt_num == 1:
                         R = time.monotonic() - f.sent_at
                         self.update_rto(header.worker_id, R)
@@ -246,6 +245,9 @@ class Server:
                     log(f"BAD_RESULT task={header.task_id} worker={header.worker_id} n={received_n}")
                     if is_owner and header.task_id not in self.free_tasks:
                         self.free_tasks.appendleft(header.task_id)
+
+                if not self.is_busy(header.worker_id):
+                    self.mark_idle(header.worker_id)
 
     def print_metrics(self):
         total = time.monotonic() - self.t_start

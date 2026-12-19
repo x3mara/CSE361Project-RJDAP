@@ -1,2 +1,2 @@
 scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,worker_compute_time_ms,dispatch_wait_ms
-crash,5,none,442009,0.682,1,0,179,1752,56
+crash,5,none,442009,1.260,1,0,393,3515,10

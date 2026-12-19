@@ -1,2 +1,2 @@
 scenario,run,netem,seed,total_completion_time_s,reassigned_task_count,duplicate_results_dropped,worker_idle_time_ms,worker_compute_time_ms,dispatch_wait_ms
-loss5,2,loss 5%,442006,6.674,90,82,24670,1875,6148
+loss5,2,loss 5%,442006,8.335,103,92,30827,2392,100

@@ -1,3 +1,5 @@
 __pycache__
 results
-logs
+/logs
+reports/*
+!reports/*.pdf
