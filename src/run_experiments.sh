@@ -17,6 +17,7 @@ cd "$WORK/src"
 ROOT=$WORK/results/$STAMP
 SCENARIOS=${SCENARIOS:-"baseline crash loss delay"}
 RUNS=${RUNS:-5}
+DIGEST_SIZE=${DIGEST_SIZE:-32}   # above 488 forces fragmentation
 
 clear_netem() { sudo tc qdisc del dev $IF root 2>/dev/null; }
 cleanup() {
@@ -78,9 +79,9 @@ for sc in $SCENARIOS; do
     TPID=$!
     wait_tcpdump "$out/tcpdump.txt"          # replaces sleep 1
 
-    echo "== $sc run $run (seed $seed, netem: $NETEM)"
+    echo "== $sc run $run (seed $seed, netem: $NETEM, digest: $DIGEST_SIZE)"
     timeout 120 python3 -u main.py --scenario $sc --seed $seed --run $run \
-         --netem "$NETEM" --out "$out" > "$out/stdout.txt" 2>&1
+         --netem "$NETEM" --digest-size "$DIGEST_SIZE" --out "$out" > "$out/stdout.txt" 2>&1
     rc=$?
     echo "exit=$rc" >> "$out/stdout.txt"     # 124 means the run timed out
 

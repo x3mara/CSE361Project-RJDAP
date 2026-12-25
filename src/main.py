@@ -8,12 +8,15 @@ p.add_argument("--seed", type=int, default=None)
 p.add_argument("--scenario", default="baseline")
 p.add_argument("--run", type=int, default=0)
 p.add_argument("--netem", default="none")
+p.add_argument("--digest-size", type=int, default=None) # above 488 forces fragmentation
 args = p.parse_args()
 
 if args.out:
     os.environ["RJDAP_OUT"] = os.path.abspath(args.out)
 if args.seed is not None:
     os.environ["RJDAP_SEED"] = str(args.seed)
+if args.digest_size is not None:
+    os.environ["RJDAP_DIGEST_SIZE"] = str(args.digest_size)
 
 from server import Server, Crash
 from worker import Worker

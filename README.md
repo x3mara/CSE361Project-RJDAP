@@ -18,7 +18,7 @@ src/
   analyze.py           min/median/max summary and plots from a results folder
 reports/               project proposal and Mini-RFC
 current_results/       raw output of the latest full sweep (logs, pcaps, CSVs)
-fragmentation_results/ one baseline run with 500-byte digests, showing fragmentation
+fragmentation_results/ raw output of the default sweep with 500-byte digests, showing fragmentation
 ```
 
 ## Requirements
@@ -46,6 +46,7 @@ python3 main.py --scenario crash --seed 442005 --out ../results/test
 | `--out` | Folder for `logs/`, `metrics.csv` and `tasks.csv` (default: repo root). |
 | `--run` | Run number, written to `metrics.csv` (default 0). |
 | `--netem` | Label of the network impairment, written to `metrics.csv` (default `none`). |
+| `--digest-size` | Hash size in bytes (default 32). Above 488, every task dispatch is fragmented. |
 
 The server prints the metrics when all 1,000 tasks are done and then stops the workers.
 
@@ -67,6 +68,7 @@ Optional variables:
 
 ```bash
 SCENARIOS="loss" RUNS=1 ./run_experiments.sh        # quick check
+DIGEST_SIZE=500 SCENARIOS="baseline loss" ./run_experiments.sh   # with fragmentation (default 32, fragments above 488)
 SCENARIOS="baseline crash delay loss1 loss2 loss5 loss loss15 loss20" ./run_experiments.sh   # full sweep (as in current_results/)
 ```
 
@@ -159,7 +161,22 @@ python3 analyze.py ../results/<timestamp>
 
 ### Fragmentation
 
-The sweep above uses 32-byte digests, so no packet is fragmented. `fragmentation_results/` holds one extra baseline run with `DIGEST_SIZE = 500`, where every 508-byte task payload is sent as two fragments (512 and 28 bytes). All 1,000 tasks completed with 0 reassignments and 0 duplicates, in 3.07 s. Every dispatch was reassembled correctly: a task only counts as complete when the worker returns the right value, which requires the full 500-byte target. The run was made on Windows without netem or tcpdump, so it has logs and CSVs but no pcap. See `fragmentation_results/README.md`.
+The sweep above uses 32-byte digests, so no packet is fragmented. `fragmentation_results/` holds a second sweep (baseline, crash, loss and delay, 5 runs each) with 500-byte digests, where every 508-byte task payload is sent as two fragments (512 and 28 bytes). All 20 runs completed all 1,000 tasks. Medians:
+
+| Scenario | Completion time (s) | Reassigned | Duplicates dropped |
+|---|---|---|---|
+| baseline | 1.27 | 0 | 0 |
+| crash | 1.50 | 1 | 0 |
+| loss 10% | 45.7 | 326 | 153 |
+| delay 150 ms | 38.8 | 0 | 0 |
+
+Every completed task was reassembled correctly: a task only counts as complete when the worker returns the right value, which requires the full 500-byte target. Loss causes more reassignments than without fragmentation, because losing either fragment loses the whole dispatch. See `fragmentation_results/README.md`.
+
+To force fragmentation in any run, without editing `config.py`:
+
+```bash
+python3 main.py --digest-size 500 --out ../results/fragmentation
+```
 
 ## Configuration
 
@@ -172,7 +189,7 @@ All constants are in `src/config.py`. The main ones:
 | `HB_INTERVAL`, `DEAD_AFTER` | 0.1 s, 0.6 s | heartbeat period; a worker is declared dead after 6 missed heartbeats |
 | `RTO_INIT`, `RTO_MIN`, `RTO_MAX` | 0.2, 0.2, 2.0 s | adaptive per-worker task timeout (SRTT + 4·RTTVAR, Karn's rule, exponential backoff) |
 | `RETRANSMIT_AFTER`, `RESULT_MAX_RETRIES` | 0.5 s, 5 | worker result retransmission timer and cap |
-| `DIGEST_SIZE` | 32 | hash size; raise it above 488 to force fragmentation (task payload = digest + 8 bytes) |
+| `DIGEST_SIZE` | 32 | hash size; raise it above 488 (here or with `--digest-size`) to force fragmentation (task payload = digest + 8 bytes) |
 
 ## Demo video
 
