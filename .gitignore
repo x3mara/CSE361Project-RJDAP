@@ -3,3 +3,8 @@ results
 /logs
 reports/*
 !reports/*.pdf
+!reports/TechnicalReport.docx
+!reports/presentation.pptx
+reports/mini-RFC-additions.*
+reports/TechnicalReport.pdf
+reports/presentation.pdf

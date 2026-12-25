@@ -136,7 +136,7 @@ def plot_workers(root, groups):
     ax.set_xticks([j + width * (len(workers) - 1) / 2 for j in range(len(names))], names)
     ax.set_ylabel("Tasks completed (mean per run)")
     ax.set_title("Task distribution per worker")
-    ax.legend()
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=4)
     fig.savefig(root / "tasks_per_worker.png", dpi=150, bbox_inches="tight")
 
 
