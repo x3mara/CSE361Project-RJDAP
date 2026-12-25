@@ -195,6 +195,8 @@ All constants are in `src/config.py`. The main ones:
 
 Phase 1 demo (prototype): https://drive.google.com/file/d/1rDnUQxhABd9InW_DNyDD3opyYjFL1sw9/view?usp=sharing
 
+Phase 3 demo (final): https://drive.google.com/file/d/1xRfq-kKk7AKq_qGEPekX36qLYPxmbkIl/view?usp=sharing
+
 ## Team
 
 - Ahmed Mohamed Emara (24P0359)
